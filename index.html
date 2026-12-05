@@ -106,14 +106,16 @@ const CTRL = 0.32;                   // franja de control sota el camp (només v
 // accelera la pilota i encongeix les DUES pales. En acabar el punt, tot torna a l'inici.
 // El nombre de cops viatja amb la pilota (camp n del missatge), així els dos mòbils coincideixen.
 const ACC = 1.06;                    // la pilota va un 6% més ràpida a cada cop
-const VMAX = 3.6;                    // velocitat màxima (amplades/segon)
+const VMAX = 4.0;                    // velocitat màxima (amplades/segon)
 const PW0 = 0.26;                    // amplada inicial de la pala
 const PW_SHRINK = 0.95;              // la pala es queda en el 95% a cada cop
 const PW_MIN = 0.10;                 // amplada mínima
 // Durant la partida: cada punt jugat, el servei surt més ràpid.
-const V0 = 1.0;                      // velocitat del primer servei
+const V0 = 1.5;                      // velocitat del primer servei
 const V0_STEP = 0.05;                // +5% per punt jugat…
-const V0_MAX = 1.6;                  // …fins a aquest màxim
+const V0_MAX = 2.2;                  // …fins a aquest màxim
+const SERVE_BLINK = 500;             // ms que la pilota parpelleja quieta abans de sortir
+const SERVE_DELAY = 700;             // ms després d'un punt fins al servei següent
 const paddleW = n => Math.max(PW_MIN, PW0 * Math.pow(PW_SHRINK, n || 0));
 const serveSpeed = played => Math.min(V0_MAX, V0 * (1 + V0_STEP * played));
 
@@ -317,14 +319,14 @@ function serve() {
   const v = serveSpeed(my + opp);
   ball = { x: 0.5, y: H * 0.55, vx: v * Math.sin(a), vy: -v * Math.cos(a), n: 0 };
   rally = 0;
-  serveAt = performance.now() + 700;        // parpelleja una estona abans de sortir
+  serveAt = performance.now() + SERVE_BLINK;        // parpelleja una estona abans de sortir
 }
 function lostPoint() {
   ball = null; opp++; rally = 0;
   send({ t: 'point', a: my, b: opp });
   beep(150, 0.3); vibrate(150);
   if (opp >= target) endGame(false);
-  else nextServeAt = performance.now() + 1000; // qui perd el punt, treu
+  else nextServeAt = performance.now() + SERVE_DELAY; // qui perd el punt, treu
 }
 function endGame(won) {
   state = 'over'; ball = null; nextServeAt = 0;
@@ -405,11 +407,12 @@ const CPU_LEVELS = {
 // Simulació (3.000 pilotes per cas), % de pilotes que la màquina NO torna segons
 // quants cops de pala porta el punt (més cops = pilota més ràpida i pala més petita):
 //               cop 0   cop 5   cop 10   cop 15   cop 20
-//   velocitat   1,00    1,34    1,79     2,40     3,21
+//   velocitat   1,50    2,01    2,69     3,59     4,00
 //   pala        0,26    0,20    0,16     0,12     0,10
-//   fàcil        6%     19%     39%      60%      75%
-//   normal       4%      8%     18%      37%      55%
-//   difícil      3%      6%     10%      16%      33%
+//   fàcil        7%     33%     58%      76%      81%
+//   normal       4%      9%     34%      58%      71%
+//   difícil      4%      7%     11%      35%      47%
+// (velocitats del primer punt; cada punt jugat, el servei surt un 5% més ràpid)
 const cpu = { lvl: CPU_LEVELS.normal, ball: null, x: 0.5, targetX: 0.5, moveAt: 0,
               my: 0, opp: 0, serveAt: 0, nextServeAt: 0 };
 
@@ -452,7 +455,7 @@ function cpuServe() {
   const a = (Math.random() * 2 - 1) * 0.5;
   const v = serveSpeed(cpu.my + cpu.opp);
   cpu.ball = { x: 0.5, y: H * 0.55, vx: v * Math.sin(a), vy: -v * Math.cos(a), n: 0 };
-  cpu.serveAt = performance.now() + 700;
+  cpu.serveAt = performance.now() + SERVE_BLINK;
 }
 function cpuUpdate(dt, now) {
   // pala: espera el temps de reacció, va cap al punt previst; si no ve la pilota, torna al centre
@@ -472,7 +475,7 @@ function cpuUpdate(dt, now) {
   } else if (ev === 'bottom') {
     cpu.ball = null; cpu.opp++;
     cpuSend({ t: 'point', a: cpu.my, b: cpu.opp });
-    if (cpu.opp < target) cpu.nextServeAt = now + 1000; // qui perd el punt, treu
+    if (cpu.opp < target) cpu.nextServeAt = now + SERVE_DELAY; // qui perd el punt, treu
   }
 }
 
