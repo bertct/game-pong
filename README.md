@@ -11,6 +11,10 @@ Tot el joc és a `index.html` (HTML + CSS + JS). La connexió és amb [PeerJS](h
 3. Compte enrere de 3 segons i treu qui ha creat la partida.
 4. Arrossega el dit per qualsevol lloc de la pantalla per moure la pala. El moviment és relatiu, així el dit no tapa la pala.
 
+**Contra la màquina:** toca **CONTRA LA MÀQUINA** i tria el nivell (Fàcil, Normal o Difícil). La màquina juga l'altra meitat sense dibuixar-la, amb la mateixa física i els mateixos missatges que un mòbil de veritat, així que és com jugar en xarxa però sense rival ni connexió.
+
+Els nivells es configuren a `CPU_LEVELS`, dins `index.html`: velocitat de la pala, error d'apuntat, temps de reacció i com d'esbiaixat intenta tornar la pilota. Al costat hi ha una taula amb el % de pilotes que falla cada nivell segons la velocitat. La dificultat general del joc depèn de `V0` (velocitat inicial), `ACC` (acceleració per cop) i `VMAX` (velocitat màxima), a dalt del tot del codi.
+
 ## Com provar-ho amb dos mòbils (GitHub Pages)
 
 WebRTC necessita HTTPS, i GitHub Pages el dona de franc.
@@ -45,6 +49,47 @@ Fitxers de la PWA:
 
 Si canvies la llista de fitxers que guarda `sw.js`, puja el número de `CACHE` (`pong2m-v1` → `pong2m-v2`) perquè s'esborri la còpia antiga.
 
+## App Android (Capacitor)
+
+La carpeta `android/` és un projecte Android fet amb [Capacitor](https://capacitorjs.com/) que empaqueta el mateix `index.html`. El joc segueix vivint a l'arrel (per a GitHub Pages); `npm run build` el copia a `www/`, que és el que agafa Capacitor.
+
+Què canvia a l'app respecte a la web:
+- Sempre en vertical i a pantalla completa (sense barres del sistema). La pantalla no s'apaga.
+- El QR porta a la web pública (`https://bertct.github.io/game-pong/`), perquè dins l'app la pàgina és a `localhost`. Es pot jugar app contra web sense problema.
+- No fa servir el service worker.
+
+### Requisits (una sola vegada)
+
+- Node.js LTS
+- JDK 21 (Gradle encara no suporta Java 25)
+- Android SDK: n'hi ha prou amb les *command-line tools* a `%LOCALAPPDATA%\Android\Sdk`, o bé Android Studio
+- `android/local.properties` amb la ruta de l'SDK (no es puja a git):
+  ```
+  sdk.dir=C:/Users/EL-TEU-USUARI/AppData/Local/Android/Sdk
+  ```
+
+### Generar l'APK
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"
+npm install
+npm run apk
+```
+
+L'APK de prova queda a `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Instal·lar-la al mòbil
+
+- Copia `app-debug.apk` al mòbil (cable, Drive, correu…), obre'l i accepta **instal·lar apps de fonts desconegudes** per a l'app amb què l'obres.
+- O, amb el mòbil connectat per USB i la depuració USB activada:
+  ```powershell
+  & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\debug\app-debug.apk
+  ```
+
+Cada cop que canviïs `index.html`, torna a fer `npm run apk`. Les icones d'Android es generen amb `python tools/make_icons.py`.
+
+L'APK de depuració va signada amb una clau de prova. Per publicar-la a la Play Store caldrà una clau pròpia i un `.aab` (`gradlew bundleRelease`).
+
 ## Provar a l'ordinador
 
 ```powershell
@@ -78,5 +123,6 @@ Mentre la pilota és a la teva meitat, el teu mòbil en calcula tota la física.
 ## Pendent
 
 - Servidor TURN per a xarxes mòbils difícils.
-- App Android a la Play Store (per exemple amb Capacitor o una TWA a partir de la PWA).
+- Publicar l'app a la Play Store (clau de signatura pròpia i `.aab`).
+- Que el QR obri directament l'app si està instal·lada (App Links).
 - Ara, si un mòbil passa l'app a segon pla, la partida es perd.

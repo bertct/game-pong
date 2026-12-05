@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Pong 2 Mòbils</string>
+    <string name="title_activity_main">Pong 2 Mòbils</string>
+    <string name="package_name">cat.bertct.pong2m</string>
+    <string name="custom_url_scheme">cat.bertct.pong2m</string>
+</resources>

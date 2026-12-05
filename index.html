@@ -45,8 +45,16 @@
   <div class="small">Dos mòbils, un camp. Cadascú veu la seva meitat.</div>
   <button id="btnCreate">CREAR PARTIDA</button>
   <button id="btnJoin">UNIR-SE</button>
+  <button id="btnCpu">CONTRA LA MÀQUINA</button>
   <div class="row small">Punts per guanyar:
     <select id="target"><option>5</option><option selected>7</option></select>
+  </div>
+  <div class="row small">Nivell de la màquina:
+    <select id="level">
+      <option value="facil">Fàcil</option>
+      <option value="normal" selected>Normal</option>
+      <option value="dificil">Difícil</option>
+    </select>
   </div>
   <button id="btnInstall" hidden>INSTAL·LAR APP</button>
 </div>
@@ -84,6 +92,8 @@
 // Camp lògic (la MEVA meitat): amplada 1, alçada H. Igual a tots dos mòbils,
 // així funciona amb pantalles de mides diferents (es fa letterbox).
 const ID_PREFIX = 'pong2m-ca-v1-';   // prefix dels IDs al servidor públic de PeerJS
+const PUBLIC_URL = 'https://bertct.github.io/game-pong/';
+const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const H   = 1.7;                     // alçada de la meitat de camp (unitats d'amplada)
 const PW  = 0.24, PH = 0.028;        // mida de la pala
 const PY  = H - 0.12;                // y de la cara superior de la pala
@@ -98,6 +108,7 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 
 // ───────────── ESTAT ─────────────
 let peer = null, conn = null, isHost = false, target = 7;
+let mode = null;             // 'net' (dos mòbils) | 'cpu' (contra la màquina)
 let state = 'menu';          // menu | countdown | play | over | lost
 let my = 0, opp = 0;         // marcador
 let paddleX = 0.5;
@@ -120,7 +131,7 @@ function showMsg(title, text, buttons) {
   }
   showScreen('msg');
 }
-function toMenu() { cleanup(); state = 'menu'; ball = null; showScreen('menu'); }
+function toMenu() { cleanup(); mode = null; state = 'menu'; ball = null; showScreen('menu'); }
 
 // ───────────── PANTALLA COMPLETA, SO, VIBRACIÓ ─────────────
 let wakeLock = null;
@@ -164,10 +175,13 @@ function cleanup() {
   try { c && c.close(); } catch (e) {}
   try { p && p.destroy(); } catch (e) {}
 }
-function send(o) { if (conn && conn.open) conn.send(o); }
+function send(o) {
+  if (mode === 'cpu') { const m = JSON.parse(JSON.stringify(o)); setTimeout(() => { if (mode === 'cpu') cpuReceive(m); }, 0); return; }
+  if (conn && conn.open) conn.send(o);
+}
 
 function createGame() {
-  cleanup(); isHost = true; target = +$('target').value;
+  cleanup(); mode = 'net'; isHost = true; target = +$('target').value;
   const code = randomCode();
   showScreen('host');
   $('hostCode').textContent = '····'; $('qr').innerHTML = '';
@@ -191,13 +205,15 @@ function createGame() {
 function drawQR(code) {
   const box = $('qr'); box.innerHTML = '';
   if (!window.QRCode || location.protocol === 'file:') return;
-  const url = location.origin + location.pathname + '?c=' + code;
+  // A l'app Android la pàgina és a https://localhost: el QR ha de dur a la web pública
+  const base = IS_NATIVE ? PUBLIC_URL : location.origin + location.pathname;
+  const url = base + '?c=' + code;
   new QRCode(box, { text: url, width: 170, height: 170, correctLevel: QRCode.CorrectLevel.M });
 }
 function joinGame() {
   const code = $('joinCode').value.trim().toUpperCase();
   if (code.length !== 4) { $('joinStatus').textContent = 'El codi té 4 caràcters.'; return; }
-  cleanup(); isHost = false;
+  cleanup(); mode = 'net'; isHost = false;
   $('joinStatus').textContent = 'Connectant…';
   const p = peer = new Peer();
   p.on('open', () => setupConn(p.connect(ID_PREFIX + code, { reliable: true })));
@@ -312,33 +328,127 @@ function update(dt, now) {
   if (nextServeAt && now >= nextServeAt) { nextServeAt = 0; serve(); }
   if (!ball || now < serveAt) return;
 
-  const px = ball.x, py = ball.y;
-  ball.x += ball.vx * dt; ball.y += ball.vy * dt;
-
-  // parets laterals
-  if (ball.x < R)     { ball.x = R;     ball.vx =  Math.abs(ball.vx); beep(440); }
-  if (ball.x > 1 - R) { ball.x = 1 - R; ball.vx = -Math.abs(ball.vx); beep(440); }
-
-  // pala (test continu a la cara superior per no travessar-la a velocitat alta)
-  if (ball.vy > 0 && py + R <= PY && ball.y + R >= PY) {
-    const k = (PY - R - py) / (ball.y - py);
-    const hx = px + (ball.x - px) * k;
-    if (Math.abs(hx - paddleX) <= PW / 2 + R) {
-      const off = Math.max(-1, Math.min(1, (hx - paddleX) / (PW / 2 + R)));
-      const sp = Math.min(VMAX, Math.hypot(ball.vx, ball.vy) * ACC);
-      const a = off * MAX_ANGLE;
-      ball.vx = sp * Math.sin(a); ball.vy = -sp * Math.cos(a);
-      ball.x = Math.max(R, Math.min(1 - R, hx)); ball.y = PY - R;
-      beep(660);
-    }
-  }
-
-  if (ball.y < -R) {
+  const ev = stepBall(ball, paddleX, dt);
+  if (ev === 'wall') beep(440);
+  else if (ev === 'hit') beep(660);
+  else if (ev === 'top') {
     // Surt per dalt: UN sol missatge. Mirall: x → 1-x, vx → -vx, vy → -vy (ara baixa cap a l'altre)
     send({ t: 'ball', x: 1 - ball.x, vx: -ball.vx, vy: -ball.vy });
     ball = null;
-  } else if (ball.y - R > H) {
+  } else if (ev === 'bottom') {
     lostPoint();
+  }
+}
+
+// Física d'una meitat de camp (la fan servir el jugador i la màquina).
+// Mou la pilota b un pas amb la pala a px. Retorna 'wall' | 'hit' | 'top' | 'bottom' | null.
+function stepBall(b, px, dt) {
+  const ox = b.x, oy = b.y;
+  let ev = null;
+  b.x += b.vx * dt; b.y += b.vy * dt;
+
+  // parets laterals
+  if (b.x < R)     { b.x = R;     b.vx =  Math.abs(b.vx); ev = 'wall'; }
+  if (b.x > 1 - R) { b.x = 1 - R; b.vx = -Math.abs(b.vx); ev = 'wall'; }
+
+  // pala (test continu a la cara superior per no travessar-la a velocitat alta)
+  if (b.vy > 0 && oy + R <= PY && b.y + R >= PY) {
+    const k = (PY - R - oy) / (b.y - oy);
+    const hx = ox + (b.x - ox) * k;
+    if (Math.abs(hx - px) <= PW / 2 + R) {
+      const off = Math.max(-1, Math.min(1, (hx - px) / (PW / 2 + R)));
+      const sp = Math.min(VMAX, Math.hypot(b.vx, b.vy) * ACC);
+      const a = off * MAX_ANGLE;
+      b.vx = sp * Math.sin(a); b.vy = -sp * Math.cos(a);
+      b.x = Math.max(R, Math.min(1 - R, hx)); b.y = PY - R;
+      ev = 'hit';
+    }
+  }
+
+  if (b.y < -R) return 'top';
+  if (b.y - R > H) return 'bottom';
+  return ev;
+}
+
+// ───────────── CONTRA LA MÀQUINA ─────────────
+// La màquina juga la meitat del rival sense dibuixar-la, amb la mateixa física
+// i els mateixos missatges que un mòbil real. Per a tu és idèntic a jugar en xarxa.
+//   speed: velocitat màxima de la pala (amplades/s)
+//   err:   error d'apuntat, ± en amplades de camp (la pala + pilota cobreix ±0,14)
+//   react: temps de reacció (s) des que la pilota entra al seu camp
+//   aim:   com de lluny del centre de la pala intenta tocar (més angle = més difícil per a tu)
+const CPU_LEVELS = {
+  facil:   { speed: 0.5,  err: 0.16, react: 0.4, aim: 0.3 },
+  normal:  { speed: 0.7,  err: 0.12, react: 0.3, aim: 0.55 },
+  dificil: { speed: 0.95, err: 0.08, react: 0.2, aim: 0.85 },
+};
+// Simulació (4.000 pilotes per cas), % de pilotes que la màquina NO torna segons la velocitat:
+//            v=1,0 (inici)  1,5    2,0    2,6 (màx.)
+//   fàcil        10%        11%    24%    40%
+//   normal        5%         6%     5%    17%
+//   difícil       4%         4%     5%     6%
+// La pilota arriba a la velocitat màxima després d'uns 20 cops de pala.
+const cpu = { lvl: CPU_LEVELS.normal, ball: null, x: 0.5, targetX: 0.5, moveAt: 0,
+              my: 0, opp: 0, serveAt: 0, nextServeAt: 0 };
+
+function startCpu() {
+  cleanup(); mode = 'cpu'; isHost = true;
+  target = +$('target').value;
+  cpu.lvl = CPU_LEVELS[$('level').value] || CPU_LEVELS.normal;
+  startMatch(true);
+}
+function cpuSend(o) { setTimeout(() => { if (mode === 'cpu') onData(o); }, 0); }
+function cpuReceive(m) {
+  switch (m.t) {
+    case 'start':
+      Object.assign(cpu, { ball: null, x: 0.5, targetX: 0.5, my: 0, opp: 0, serveAt: 0, nextServeAt: 0 }); break;
+    case 'ball':
+      cpu.ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy }; cpu.serveAt = 0; cpuPlan(); break;
+    case 'point':
+      cpu.my = m.b; cpu.opp = m.a; cpu.ball = null; break;
+  }
+}
+// On serà la pilota quan arribi a l'altura de la pala (comptant els rebots a les parets)
+function predictX(b, yTarget) {
+  const t = (yTarget - b.y) / b.vy;
+  const w = 1 - 2 * R;
+  let x = (b.x - R + b.vx * t) % (2 * w);
+  if (x < 0) x += 2 * w;
+  if (x > w) x = 2 * w - x;
+  return x + R;
+}
+function cpuPlan() {
+  const L = cpu.lvl;
+  const hit = predictX(cpu.ball, PY - R);
+  const err = (Math.random() * 2 - 1) * L.err;
+  const aim = (Math.random() * 2 - 1) * L.aim * (PW / 2);
+  cpu.targetX = clampPaddle(hit + err - aim);
+  cpu.moveAt = performance.now() + L.react * 1000;
+}
+function cpuServe() {
+  const a = (Math.random() * 2 - 1) * 0.5;
+  cpu.ball = { x: 0.5, y: H * 0.55, vx: V0 * Math.sin(a), vy: -V0 * Math.cos(a) };
+  cpu.serveAt = performance.now() + 700;
+}
+function cpuUpdate(dt, now) {
+  // pala: espera el temps de reacció, va cap al punt previst; si no ve la pilota, torna al centre
+  let goal;
+  if (!cpu.ball || cpu.ball.vy < 0) goal = 0.5;
+  else goal = now >= cpu.moveAt ? cpu.targetX : cpu.x;
+  const maxd = cpu.lvl.speed * dt;
+  cpu.x += Math.max(-maxd, Math.min(maxd, goal - cpu.x));
+
+  if (cpu.nextServeAt && now >= cpu.nextServeAt) { cpu.nextServeAt = 0; cpuServe(); }
+  if (!cpu.ball || now < cpu.serveAt) return;
+
+  const ev = stepBall(cpu.ball, cpu.x, dt);
+  if (ev === 'top') {
+    cpuSend({ t: 'ball', x: 1 - cpu.ball.x, vx: -cpu.ball.vx, vy: -cpu.ball.vy });
+    cpu.ball = null;
+  } else if (ev === 'bottom') {
+    cpu.ball = null; cpu.opp++;
+    cpuSend({ t: 'point', a: cpu.my, b: cpu.opp });
+    if (cpu.opp < target) cpu.nextServeAt = now + 1000; // qui perd el punt, treu
   }
 }
 
@@ -399,7 +509,7 @@ function draw(now) {
   ctx.fillText(opp, X(0.5), Y(H * 0.22));
   ctx.fillText(my,  X(0.5), Y(H * 0.62));
   ctx.font = `${Math.round(s * 0.04)}px ui-monospace, monospace`;
-  ctx.fillText('RIVAL', X(0.5), Y(H * 0.22 + 0.15));
+  ctx.fillText(mode === 'cpu' ? 'MÀQUINA' : 'RIVAL', X(0.5), Y(H * 0.22 + 0.15));
   ctx.fillText('TU · fins a ' + target, X(0.5), Y(H * 0.62 + 0.15));
 
   // pala
@@ -427,6 +537,7 @@ function frame(now) {
   const kdir = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
   if (kdir) paddleX = clampPaddle(paddleX + kdir * 1.4 * dt);
   update(dt, now);
+  if (mode === 'cpu' && state === 'play') cpuUpdate(dt, now);
   draw(now);
   requestAnimationFrame(frame);
 }
@@ -436,12 +547,13 @@ requestAnimationFrame(frame);
 $('btnCreate').onclick = () => { goFullscreen(); createGame(); };
 $('btnJoin').onclick = () => { showScreen('join'); $('joinStatus').textContent = ''; $('joinCode').focus(); };
 $('btnJoinGo').onclick = () => { goFullscreen(); joinGame(); };
+$('btnCpu').onclick = () => { goFullscreen(); startCpu(); };
 $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoinGo').click(); });
 $('btnHostCancel').onclick = toMenu;
 $('btnJoinCancel').onclick = toMenu;
 
 // ───────────── PWA ─────────────
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && !IS_NATIVE) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
 }
 // Botó d'instal·lar (Chrome/Android): apareix només quan el navegador ho permet
