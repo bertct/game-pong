@@ -30,6 +30,21 @@ WebRTC necessita HTTPS, i GitHub Pages el dona de franc.
 
 **Xarxa:** el més fiable és que els dos mòbils estiguin a la mateixa wifi. Amb dades mòbils normalment també funciona, però algunes operadores fan servir NAT que bloqueja la connexió directa. Si no connecta mai, caldria afegir un servidor TURN (vegeu "Pendent").
 
+## Instal·lar-la com a app (PWA)
+
+A Android amb Chrome, obre l'adreça del joc i:
+- toca el botó **INSTAL·LAR APP** del menú (surt quan Chrome ho permet), o
+- obre el menú de Chrome (⋮) → **Afegeix a la pantalla d'inici** / **Instal·la l'aplicació**.
+
+L'app s'obre a pantalla completa i en vertical, amb la seva pròpia icona. Per jugar cal connexió (PeerJS), però obre a l'instant perquè els fitxers queden guardats al mòbil.
+
+Fitxers de la PWA:
+- `manifest.webmanifest`: nom, icones, pantalla completa i vertical.
+- `sw.js`: service worker. Per als fitxers propis prova primer la xarxa, així cada `git push` es veu de seguida; les llibreries del CDN les treu de la memòria cau.
+- `icons/`: icones generades amb `python tools/make_icons.py`.
+
+Si canvies la llista de fitxers que guarda `sw.js`, puja el número de `CACHE` (`pong2m-v1` → `pong2m-v2`) perquè s'esborri la còpia antiga.
+
 ## Provar a l'ordinador
 
 ```powershell
@@ -63,5 +78,5 @@ Mentre la pilota és a la teva meitat, el teu mòbil en calcula tota la física.
 ## Pendent
 
 - Servidor TURN per a xarxes mòbils difícils.
-- PWA instal·lable (manifest + service worker) o app Android amb Capacitor.
+- App Android a la Play Store (per exemple amb Capacitor o una TWA a partir de la PWA).
 - Ara, si un mòbil passa l'app a segon pla, la partida es perd.
