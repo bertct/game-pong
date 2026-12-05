@@ -155,9 +155,13 @@ function toMenu() { cleanup(); mode = null; state = 'menu'; ball = null; showScr
 
 // ───────────── PANTALLA COMPLETA, SO, VIBRACIÓ ─────────────
 let wakeLock = null;
+// L'app (APK o PWA instal·lada) ja s'obre a pantalla completa. Si a més ho demanem,
+// Android mostra l'avís "pantalla completa, prem enrere per sortir" sense cap motiu.
+const IS_APP = IS_NATIVE ||
+  matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 function goFullscreen() {
   const d = document.documentElement;
-  if (!document.fullscreenElement && d.requestFullscreen) {
+  if (!IS_APP && !document.fullscreenElement && d.requestFullscreen) {
     d.requestFullscreen({ navigationUI: 'hide' })
       .then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}))
       .catch(() => {});
