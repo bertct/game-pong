@@ -15,10 +15,10 @@
   html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
     font-family: ui-monospace, "Courier New", monospace; touch-action: none;
     user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #cv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
-    justify-content: center; gap: 16px; padding: 16px; box-sizing: border-box;
-    background: rgba(0,0,0,.88); text-align: center; }
+    justify-content: safe center; gap: 16px; padding: 16px; box-sizing: border-box;
+    background: rgba(0,0,0,.88); text-align: center; overflow-y: auto; touch-action: pan-y; }
   .screen.on { display: flex; }
   h1 { font-size: 44px; letter-spacing: 6px; margin: 0 0 8px; }
   h2 { font-size: 28px; margin: 0; letter-spacing: 2px; }
@@ -32,7 +32,10 @@
   select { font-size: 18px; padding: 6px 10px; }
   #qr { background: #fff; padding: 10px; }
   #qr:empty { display: none; }
-  #qr img, #qr canvas { display: block; }
+  #qr img, #qr canvas { display: block; width: min(170px, 45vw); height: auto; }
+  /* la llibreria del QR fa un canvas i en copia la imatge a un <img>: només se'n mostra un */
+  #qr canvas:has(+ img[src]) { display: none !important; }
+  #qr img:not([src]) { display: none !important; }
   .row { display: flex; gap: 10px; align-items: center; justify-content: center; }
 </style>
 </head>
@@ -47,7 +50,7 @@
   <button id="btnJoin">UNIR-SE</button>
   <button id="btnCpu">CONTRA LA MÀQUINA</button>
   <div class="row small">Punts per guanyar:
-    <select id="target"><option>5</option><option selected>7</option></select>
+    <select id="target"><option selected>3</option><option>5</option></select>
   </div>
   <div class="row small">Nivell de la màquina:
     <select id="level">
@@ -123,7 +126,7 @@ const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 
 // ───────────── ESTAT ─────────────
-let peer = null, conn = null, isHost = false, target = 7;
+let peer = null, conn = null, isHost = false, target = 3;
 let mode = null;             // 'net' (dos mòbils) | 'cpu' (contra la màquina)
 let state = 'menu';          // menu | countdown | play | over | lost
 let my = 0, opp = 0;         // marcador

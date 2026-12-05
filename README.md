@@ -6,7 +6,7 @@ Tot el joc és a `index.html` (HTML + CSS + JS). La connexió és amb [PeerJS](h
 
 ## Com jugar
 
-1. Un jugador toca **CREAR PARTIDA** i tria si es juga a 5 o a 7 punts. Li surt un codi de 4 lletres i un QR.
+1. Un jugador toca **CREAR PARTIDA** i tria si es juga a 3 punts (per defecte) o a 5. Li surt un codi de 4 lletres i un QR.
 2. L'altre toca **UNIR-SE** i escriu el codi, o escaneja el QR amb la càmera (obre el joc amb el codi ja posat).
 3. Compte enrere de 3 segons i treu qui ha creat la partida.
 4. Arrossega el dit per la **franja fosca de sota el camp** ("ARROSSEGA AQUÍ"). La pala es col·loca just a sobre del dit, així el dit no la tapa mai.
