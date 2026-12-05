@@ -95,13 +95,27 @@ const ID_PREFIX = 'pong2m-ca-v1-';   // prefix dels IDs al servidor públic de P
 const PUBLIC_URL = 'https://bertct.github.io/game-pong/';
 const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const H   = 1.7;                     // alçada de la meitat de camp (unitats d'amplada)
-const PW  = 0.24, PH = 0.028;        // mida de la pala
+const PH  = 0.028;                   // gruix de la pala
 const PY  = H - 0.12;                // y de la cara superior de la pala
 const R   = 0.022;                   // radi de la pilota
-const V0  = 1.0;                     // velocitat inicial (amplades/segon)
-const VMAX = 2.6;                    // velocitat màxima
-const ACC = 1.05;                    // acceleració a cada cop de pala
 const MAX_ANGLE = 1.05;              // ~60°, angle màxim de rebot segons on toca la pala
+const CTRL = 0.32;                   // franja de control sota el camp (només visual, no és camp de joc)
+
+// DIFICULTAT PROGRESSIVA
+// Dins de cada punt (la "rally"): cada cop de pala, de qualsevol dels dos jugadors,
+// accelera la pilota i encongeix les DUES pales. En acabar el punt, tot torna a l'inici.
+// El nombre de cops viatja amb la pilota (camp n del missatge), així els dos mòbils coincideixen.
+const ACC = 1.06;                    // la pilota va un 6% més ràpida a cada cop
+const VMAX = 3.6;                    // velocitat màxima (amplades/segon)
+const PW0 = 0.26;                    // amplada inicial de la pala
+const PW_SHRINK = 0.95;              // la pala es queda en el 95% a cada cop
+const PW_MIN = 0.10;                 // amplada mínima
+// Durant la partida: cada punt jugat, el servei surt més ràpid.
+const V0 = 1.0;                      // velocitat del primer servei
+const V0_STEP = 0.05;                // +5% per punt jugat…
+const V0_MAX = 1.6;                  // …fins a aquest màxim
+const paddleW = n => Math.max(PW_MIN, PW0 * Math.pow(PW_SHRINK, n || 0));
+const serveSpeed = played => Math.min(V0_MAX, V0 * (1 + V0_STEP * played));
 
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -114,6 +128,7 @@ let my = 0, opp = 0;         // marcador
 let paddleX = 0.5;
 let ball = null;             // només existeix quan la pilota és al MEU camp
 let serveAt = 0;             // la pilota servida espera quieta fins aquest instant
+let rally = 0;               // cops de pala en aquest punt (decideix l'amplada de la pala)
 let nextServeAt = 0;         // quan he de servir després d'un punt
 let countdownEnd = 0, iServeAfterCountdown = false;
 let lastMsg = 0, hbTimer = null;
@@ -275,12 +290,13 @@ function onData(m) {
     case 'ball':
       if (state === 'countdown' || state === 'play') {
         state = 'play';
-        ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy };
+        ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy, n: m.n || 0 };
+        rally = ball.n;
         serveAt = 0;
       }
       break;
     case 'point':
-      my = m.b; opp = m.a; ball = null;
+      my = m.b; opp = m.a; ball = null; rally = 0;
       beep(880, 0.15);
       if (my >= target) endGame(true);
       break;
@@ -290,7 +306,7 @@ function onData(m) {
 // ───────────── LÒGICA DE PARTIDA ─────────────
 function startMatch(asHost) {
   if (asHost) send({ t: 'start', target });
-  my = opp = 0; ball = null; paddleX = 0.5; nextServeAt = 0;
+  my = opp = 0; ball = null; paddleX = 0.5; nextServeAt = 0; rally = 0;
   state = 'countdown';
   countdownEnd = performance.now() + 3000;
   iServeAfterCountdown = asHost;            // treu qui ha creat la partida
@@ -298,11 +314,13 @@ function startMatch(asHost) {
 }
 function serve() {
   const a = (Math.random() * 2 - 1) * 0.5;  // ±~30°
-  ball = { x: 0.5, y: H * 0.55, vx: V0 * Math.sin(a), vy: -V0 * Math.cos(a) };
+  const v = serveSpeed(my + opp);
+  ball = { x: 0.5, y: H * 0.55, vx: v * Math.sin(a), vy: -v * Math.cos(a), n: 0 };
+  rally = 0;
   serveAt = performance.now() + 700;        // parpelleja una estona abans de sortir
 }
 function lostPoint() {
-  ball = null; opp++;
+  ball = null; opp++; rally = 0;
   send({ t: 'point', a: my, b: opp });
   beep(150, 0.3); vibrate(150);
   if (opp >= target) endGame(false);
@@ -330,10 +348,10 @@ function update(dt, now) {
 
   const ev = stepBall(ball, paddleX, dt);
   if (ev === 'wall') beep(440);
-  else if (ev === 'hit') beep(660);
+  else if (ev === 'hit') { rally = ball.n; beep(660); }
   else if (ev === 'top') {
     // Surt per dalt: UN sol missatge. Mirall: x → 1-x, vx → -vx, vy → -vy (ara baixa cap a l'altre)
-    send({ t: 'ball', x: 1 - ball.x, vx: -ball.vx, vy: -ball.vy });
+    send({ t: 'ball', x: 1 - ball.x, vx: -ball.vx, vy: -ball.vy, n: ball.n });
     ball = null;
   } else if (ev === 'bottom') {
     lostPoint();
@@ -355,11 +373,13 @@ function stepBall(b, px, dt) {
   if (b.vy > 0 && oy + R <= PY && b.y + R >= PY) {
     const k = (PY - R - oy) / (b.y - oy);
     const hx = ox + (b.x - ox) * k;
-    if (Math.abs(hx - px) <= PW / 2 + R) {
-      const off = Math.max(-1, Math.min(1, (hx - px) / (PW / 2 + R)));
+    const pw = paddleW(b.n);
+    if (Math.abs(hx - px) <= pw / 2 + R) {
+      const off = Math.max(-1, Math.min(1, (hx - px) / (pw / 2 + R)));
       const sp = Math.min(VMAX, Math.hypot(b.vx, b.vy) * ACC);
       const a = off * MAX_ANGLE;
       b.vx = sp * Math.sin(a); b.vy = -sp * Math.cos(a);
+      b.n = (b.n || 0) + 1;
       b.x = Math.max(R, Math.min(1 - R, hx)); b.y = PY - R;
       ev = 'hit';
     }
@@ -382,12 +402,14 @@ const CPU_LEVELS = {
   normal:  { speed: 0.7,  err: 0.12, react: 0.3, aim: 0.55 },
   dificil: { speed: 0.95, err: 0.08, react: 0.2, aim: 0.85 },
 };
-// Simulació (4.000 pilotes per cas), % de pilotes que la màquina NO torna segons la velocitat:
-//            v=1,0 (inici)  1,5    2,0    2,6 (màx.)
-//   fàcil        10%        11%    24%    40%
-//   normal        5%         6%     5%    17%
-//   difícil       4%         4%     5%     6%
-// La pilota arriba a la velocitat màxima després d'uns 20 cops de pala.
+// Simulació (3.000 pilotes per cas), % de pilotes que la màquina NO torna segons
+// quants cops de pala porta el punt (més cops = pilota més ràpida i pala més petita):
+//               cop 0   cop 5   cop 10   cop 15   cop 20
+//   velocitat   1,00    1,34    1,79     2,40     3,21
+//   pala        0,26    0,20    0,16     0,12     0,10
+//   fàcil        6%     19%     39%      60%      75%
+//   normal       4%      8%     18%      37%      55%
+//   difícil      3%      6%     10%      16%      33%
 const cpu = { lvl: CPU_LEVELS.normal, ball: null, x: 0.5, targetX: 0.5, moveAt: 0,
               my: 0, opp: 0, serveAt: 0, nextServeAt: 0 };
 
@@ -403,7 +425,7 @@ function cpuReceive(m) {
     case 'start':
       Object.assign(cpu, { ball: null, x: 0.5, targetX: 0.5, my: 0, opp: 0, serveAt: 0, nextServeAt: 0 }); break;
     case 'ball':
-      cpu.ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy }; cpu.serveAt = 0; cpuPlan(); break;
+      cpu.ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy, n: m.n || 0 }; cpu.serveAt = 0; cpuPlan(); break;
     case 'point':
       cpu.my = m.b; cpu.opp = m.a; cpu.ball = null; break;
   }
@@ -421,13 +443,15 @@ function cpuPlan() {
   const L = cpu.lvl;
   const hit = predictX(cpu.ball, PY - R);
   const err = (Math.random() * 2 - 1) * L.err;
-  const aim = (Math.random() * 2 - 1) * L.aim * (PW / 2);
-  cpu.targetX = clampPaddle(hit + err - aim);
+  const w = paddleW(cpu.ball.n);
+  const aim = (Math.random() * 2 - 1) * L.aim * (w / 2);
+  cpu.targetX = clampPaddle(hit + err - aim, w);
   cpu.moveAt = performance.now() + L.react * 1000;
 }
 function cpuServe() {
   const a = (Math.random() * 2 - 1) * 0.5;
-  cpu.ball = { x: 0.5, y: H * 0.55, vx: V0 * Math.sin(a), vy: -V0 * Math.cos(a) };
+  const v = serveSpeed(cpu.my + cpu.opp);
+  cpu.ball = { x: 0.5, y: H * 0.55, vx: v * Math.sin(a), vy: -v * Math.cos(a), n: 0 };
   cpu.serveAt = performance.now() + 700;
 }
 function cpuUpdate(dt, now) {
@@ -443,7 +467,7 @@ function cpuUpdate(dt, now) {
 
   const ev = stepBall(cpu.ball, cpu.x, dt);
   if (ev === 'top') {
-    cpuSend({ t: 'ball', x: 1 - cpu.ball.x, vx: -cpu.ball.vx, vy: -cpu.ball.vy });
+    cpuSend({ t: 'ball', x: 1 - cpu.ball.x, vx: -cpu.ball.vx, vy: -cpu.ball.vy, n: cpu.ball.n });
     cpu.ball = null;
   } else if (ev === 'bottom') {
     cpu.ball = null; cpu.opp++;
@@ -454,18 +478,18 @@ function cpuUpdate(dt, now) {
 
 // ───────────── CONTROLS ─────────────
 let view = { s: 1, ox: 0, oy: 0 };
-let dragId = null, dragLastX = 0;
-const clampPaddle = x => Math.max(PW / 2, Math.min(1 - PW / 2, x));
+let dragId = null;
+const clampPaddle = (x, w = paddleW(rally)) => Math.max(w / 2, Math.min(1 - w / 2, x));
+// Control directe: la pala es col·loca just a sobre del dit. Pensat per arrossegar
+// per la franja buida de sota el camp, així el dit no tapa mai la pala.
+const fingerToPaddle = e => { paddleX = clampPaddle((e.clientX - view.ox) / view.s); };
 cv.addEventListener('pointerdown', e => {
   if (state === 'countdown' || state === 'play') goFullscreen();
-  dragId = e.pointerId; dragLastX = e.clientX;
+  dragId = e.pointerId; fingerToPaddle(e);
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
 });
 cv.addEventListener('pointermove', e => {
-  if (e.pointerId !== dragId) return;
-  // moviment relatiu: el dit no tapa la pala i es pot arrossegar des de qualsevol punt
-  paddleX = clampPaddle(paddleX + (e.clientX - dragLastX) / view.s);
-  dragLastX = e.clientX;
+  if (e.pointerId === dragId) fingerToPaddle(e);
 });
 const endDrag = e => { if (e.pointerId === dragId) dragId = null; };
 cv.addEventListener('pointerup', endDrag);
@@ -480,8 +504,9 @@ function resize() {
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const s = Math.min(innerWidth, innerHeight / H);
-  view = { s, ox: (innerWidth - s) / 2, oy: (innerHeight - H * s) / 2 };
+  // camp + franja de control, enganxats a la part de baix de la pantalla
+  const s = Math.min(innerWidth, innerHeight / (H + CTRL));
+  view = { s, ox: (innerWidth - s) / 2, oy: innerHeight - (H + CTRL) * s };
 }
 addEventListener('resize', resize); resize();
 
@@ -502,6 +527,19 @@ function draw(now) {
   ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(1), Y(0)); ctx.stroke();
   ctx.setLineDash([]);
 
+  // franja de control sota el camp
+  ctx.fillStyle = '#151515';
+  ctx.fillRect(X(0), Y(H), s, CTRL * s);
+  ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(X(0), Y(H)); ctx.lineTo(X(1), Y(H)); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.3)';
+  ctx.font = `${Math.round(s * 0.045)}px ui-monospace, monospace`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (dragId === null) ctx.fillText('◀  ARROSSEGA AQUÍ  ▶', X(0.5), Y(H + CTRL / 2));
+  // marca sota la pala: on ha d'anar el dit
+  ctx.fillStyle = 'rgba(255,255,255,.12)';
+  ctx.fillRect(X(paddleX) - 1, Y(H), 2, CTRL * s);
+
   // marcador gran i tènue: rival a dalt, jo a baix
   ctx.fillStyle = 'rgba(255,255,255,.18)';
   ctx.font = `bold ${Math.round(s * 0.22)}px ui-monospace, monospace`;
@@ -514,7 +552,9 @@ function draw(now) {
 
   // pala
   ctx.fillStyle = '#fff';
-  ctx.fillRect(X(paddleX - PW / 2), Y(PY), PW * s, PH * s);
+  const pw = paddleW(rally);
+  paddleX = clampPaddle(paddleX, pw);
+  ctx.fillRect(X(paddleX - pw / 2), Y(PY), pw * s, PH * s);
 
   // pilota
   if (ball && (now >= serveAt || Math.floor(now / 120) % 2 === 0)) {

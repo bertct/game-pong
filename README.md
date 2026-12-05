@@ -9,11 +9,17 @@ Tot el joc és a `index.html` (HTML + CSS + JS). La connexió és amb [PeerJS](h
 1. Un jugador toca **CREAR PARTIDA** i tria si es juga a 5 o a 7 punts. Li surt un codi de 4 lletres i un QR.
 2. L'altre toca **UNIR-SE** i escriu el codi, o escaneja el QR amb la càmera (obre el joc amb el codi ja posat).
 3. Compte enrere de 3 segons i treu qui ha creat la partida.
-4. Arrossega el dit per qualsevol lloc de la pantalla per moure la pala. El moviment és relatiu, així el dit no tapa la pala.
+4. Arrossega el dit per la **franja fosca de sota el camp** ("ARROSSEGA AQUÍ"). La pala es col·loca just a sobre del dit, així el dit no la tapa mai.
+
+**La dificultat puja:**
+- Dins de cada punt, a cada cop de pala (teu o del rival) la pilota va un 6% més ràpida i les dues pales s'encongeixen un 5%, fins a una mida mínima. Quan s'acaba el punt, tot torna a l'inici.
+- Durant la partida, cada punt jugat el servei surt un 5% més ràpid.
+
+Tot es configura a dalt de tot d'`index.html`: `ACC`, `VMAX`, `PW0`, `PW_SHRINK`, `PW_MIN`, `V0`, `V0_STEP` i `V0_MAX`.
 
 **Contra la màquina:** toca **CONTRA LA MÀQUINA** i tria el nivell (Fàcil, Normal o Difícil). La màquina juga l'altra meitat sense dibuixar-la, amb la mateixa física i els mateixos missatges que un mòbil de veritat, així que és com jugar en xarxa però sense rival ni connexió.
 
-Els nivells es configuren a `CPU_LEVELS`, dins `index.html`: velocitat de la pala, error d'apuntat, temps de reacció i com d'esbiaixat intenta tornar la pilota. Al costat hi ha una taula amb el % de pilotes que falla cada nivell segons la velocitat. La dificultat general del joc depèn de `V0` (velocitat inicial), `ACC` (acceleració per cop) i `VMAX` (velocitat màxima), a dalt del tot del codi.
+Els nivells es configuren a `CPU_LEVELS`, dins `index.html`: velocitat de la pala, error d'apuntat, temps de reacció i com d'esbiaixat intenta tornar la pilota. Al costat hi ha una taula amb el % de pilotes que falla cada nivell segons quants cops porta el punt.
 
 ## Com provar-ho amb dos mòbils (GitHub Pages)
 
@@ -106,7 +112,7 @@ El camp lògic de cada meitat fa 1 d'amplada i 1,7 d'alçada, igual als dos mòb
 |---|---|
 | `hello` | Qui s'uneix té el canal obert. El creador respon amb `start`. |
 | `start {target}` | Comença (o es reinicia) la partida. |
-| `ball {x, vx, vy}` | La pilota surt per dalt. S'envia ja girada en mirall: `x → 1−x`, `vx → −vx`, `vy → −vy`. |
+| `ball {x, vx, vy, n}` | La pilota surt per dalt. S'envia ja girada en mirall: `x → 1−x`, `vx → −vx`, `vy → −vy`. `n` és el nombre de cops de pala del punt (decideix la mida de les pales). |
 | `point {a, b}` | La pilota m'ha passat per baix. S'envia el marcador sencer perquè no es desquadri. |
 | `rematch` | Qui s'ha unit demana la revenja. |
 | `ping` | Cada segon, només per detectar que s'ha perdut la connexió (avisa després de 5 s sense rebre res). |
