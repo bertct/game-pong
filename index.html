@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Pong 2 Mòbils</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: ui-monospace, "Courier New", monospace; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 16px; padding: 16px; box-sizing: border-box;
+    background: rgba(0,0,0,.88); text-align: center; }
+  .screen.on { display: flex; }
+  h1 { font-size: 44px; letter-spacing: 6px; margin: 0 0 8px; }
+  h2 { font-size: 28px; margin: 0; letter-spacing: 2px; }
+  button { font: inherit; font-size: 20px; padding: 14px 24px; min-width: 230px; letter-spacing: 2px;
+    border: 3px solid #fff; background: #000; color: #fff; border-radius: 0; cursor: pointer; }
+  button:active { background: #fff; color: #000; }
+  .small { font-size: 15px; opacity: .75; max-width: 320px; line-height: 1.4; }
+  .code { font-size: 56px; letter-spacing: 12px; }
+  input, select { font: inherit; background: #000; color: #fff; border: 3px solid #fff; border-radius: 0; }
+  input { font-size: 40px; width: 210px; text-align: center; letter-spacing: 8px; text-transform: uppercase; padding: 8px; }
+  select { font-size: 18px; padding: 6px 10px; }
+  #qr { background: #fff; padding: 10px; }
+  #qr:empty { display: none; }
+  #qr img, #qr canvas { display: block; }
+  .row { display: flex; gap: 10px; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<!-- MENÚ -->
+<div class="screen on" id="menu">
+  <h1>PONG</h1>
+  <div class="small">Dos mòbils, un camp. Cadascú veu la seva meitat.</div>
+  <button id="btnCreate">CREAR PARTIDA</button>
+  <button id="btnJoin">UNIR-SE</button>
+  <div class="row small">Punts per guanyar:
+    <select id="target"><option>5</option><option selected>7</option></select>
+  </div>
+</div>
+
+<!-- CREAR -->
+<div class="screen" id="host">
+  <h2>CODI DE PARTIDA</h2>
+  <div class="code" id="hostCode">····</div>
+  <div id="qr"></div>
+  <div class="small" id="hostStatus">Connectant al servidor…</div>
+  <button id="btnHostCancel">CANCEL·LAR</button>
+</div>
+
+<!-- UNIR-SE -->
+<div class="screen" id="join">
+  <h2>INTRODUEIX EL CODI</h2>
+  <input id="joinCode" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  <button id="btnJoinGo">CONNECTAR</button>
+  <div class="small" id="joinStatus"></div>
+  <button id="btnJoinCancel">TORNAR</button>
+</div>
+
+<!-- MISSATGES (fi de partida, connexió perduda…) -->
+<div class="screen" id="msg">
+  <h2 id="msgTitle"></h2>
+  <div class="small" id="msgText"></div>
+  <div id="msgButtons" style="display:flex;flex-direction:column;gap:12px"></div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+'use strict';
+// ───────────── CONFIGURACIÓ ─────────────
+// Camp lògic (la MEVA meitat): amplada 1, alçada H. Igual a tots dos mòbils,
+// així funciona amb pantalles de mides diferents (es fa letterbox).
+const ID_PREFIX = 'pong2m-ca-v1-';   // prefix dels IDs al servidor públic de PeerJS
+const H   = 1.7;                     // alçada de la meitat de camp (unitats d'amplada)
+const PW  = 0.24, PH = 0.028;        // mida de la pala
+const PY  = H - 0.12;                // y de la cara superior de la pala
+const R   = 0.022;                   // radi de la pilota
+const V0  = 1.0;                     // velocitat inicial (amplades/segon)
+const VMAX = 2.6;                    // velocitat màxima
+const ACC = 1.05;                    // acceleració a cada cop de pala
+const MAX_ANGLE = 1.05;              // ~60°, angle màxim de rebot segons on toca la pala
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+// ───────────── ESTAT ─────────────
+let peer = null, conn = null, isHost = false, target = 7;
+let state = 'menu';          // menu | countdown | play | over | lost
+let my = 0, opp = 0;         // marcador
+let paddleX = 0.5;
+let ball = null;             // només existeix quan la pilota és al MEU camp
+let serveAt = 0;             // la pilota servida espera quieta fins aquest instant
+let nextServeAt = 0;         // quan he de servir després d'un punt
+let countdownEnd = 0, iServeAfterCountdown = false;
+let lastMsg = 0, hbTimer = null;
+
+// ───────────── PANTALLES ─────────────
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+}
+function showMsg(title, text, buttons) {
+  $('msgTitle').textContent = title;
+  $('msgText').textContent = text;
+  const box = $('msgButtons'); box.innerHTML = '';
+  for (const [label, fn] of buttons) {
+    const b = document.createElement('button'); b.textContent = label; b.onclick = fn; box.appendChild(b);
+  }
+  showScreen('msg');
+}
+function toMenu() { cleanup(); state = 'menu'; ball = null; showScreen('menu'); }
+
+// ───────────── PANTALLA COMPLETA, SO, VIBRACIÓ ─────────────
+let wakeLock = null;
+function goFullscreen() {
+  const d = document.documentElement;
+  if (!document.fullscreenElement && d.requestFullscreen) {
+    d.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}))
+      .catch(() => {});
+  }
+  if ('wakeLock' in navigator && !wakeLock) {
+    navigator.wakeLock.request('screen').then(w => { wakeLock = w; w.onrelease = () => { wakeLock = null; }; }).catch(() => {});
+  }
+  initAudio();
+}
+let ac = null;
+function initAudio() {
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) {}
+}
+function beep(freq, dur = 0.06) {
+  if (!ac) return;
+  try {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.07, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
+  } catch (e) {}
+}
+const vibrate = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+
+// ───────────── XARXA (PeerJS) ─────────────
+function randomCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sense 0/O, 1/I/L
+  let s = ''; for (let i = 0; i < 4; i++) s += A[Math.floor(Math.random() * A.length)];
+  return s;
+}
+function cleanup() {
+  clearInterval(hbTimer); hbTimer = null;
+  const c = conn, p = peer; conn = null; peer = null;
+  try { c && c.close(); } catch (e) {}
+  try { p && p.destroy(); } catch (e) {}
+}
+function send(o) { if (conn && conn.open) conn.send(o); }
+
+function createGame() {
+  cleanup(); isHost = true; target = +$('target').value;
+  const code = randomCode();
+  showScreen('host');
+  $('hostCode').textContent = '····'; $('qr').innerHTML = '';
+  $('hostStatus').textContent = 'Connectant al servidor…';
+  const p = peer = new Peer(ID_PREFIX + code);
+  p.on('open', () => {
+    $('hostCode').textContent = code;
+    $('hostStatus').textContent = "Esperant l'altre jugador…";
+    drawQR(code);
+  });
+  p.on('connection', c => {
+    if (conn) { c.on('open', () => c.close()); return; } // ja hi ha rival
+    setupConn(c);
+  });
+  p.on('error', e => {
+    if (p !== peer) return;
+    if (e.type === 'unavailable-id') { createGame(); return; } // codi ocupat: en fem un altre
+    netError(e, 'hostStatus');
+  });
+}
+function drawQR(code) {
+  const box = $('qr'); box.innerHTML = '';
+  if (!window.QRCode || location.protocol === 'file:') return;
+  const url = location.origin + location.pathname + '?c=' + code;
+  new QRCode(box, { text: url, width: 170, height: 170, correctLevel: QRCode.CorrectLevel.M });
+}
+function joinGame() {
+  const code = $('joinCode').value.trim().toUpperCase();
+  if (code.length !== 4) { $('joinStatus').textContent = 'El codi té 4 caràcters.'; return; }
+  cleanup(); isHost = false;
+  $('joinStatus').textContent = 'Connectant…';
+  const p = peer = new Peer();
+  p.on('open', () => setupConn(p.connect(ID_PREFIX + code, { reliable: true })));
+  p.on('error', e => {
+    if (p !== peer) return;
+    if (e.type === 'peer-unavailable') { $('joinStatus').textContent = "No s'ha trobat cap partida amb aquest codi."; return; }
+    netError(e, 'joinStatus');
+  });
+}
+function netError(e, statusId) {
+  console.warn('PeerJS error', e.type, e);
+  if (conn && conn.open) return;            // ja jugant: els errors del servidor no ens afecten
+  $(statusId).textContent = 'Error de connexió (' + e.type + '). Torna-ho a provar.';
+}
+function setupConn(c) {
+  conn = c;
+  c.on('open', () => {
+    if (c !== conn) return;
+    lastMsg = performance.now();
+    clearInterval(hbTimer);
+    hbTimer = setInterval(heartbeat, 1000);
+    // Qui s'uneix saluda; el creador comença quan rep la salutació.
+    // (Si el creador envia just en obrir-se, PeerJS a vegades perd el primer missatge.)
+    if (!isHost) send({ t: 'hello' });
+  });
+  c.on('data', m => { if (c === conn) onData(m); });
+  c.on('close', () => { if (c === conn) connLost(); });
+  c.on('error', () => { if (c === conn) connLost(); });
+}
+// Batec cada segon: NO sincronitza el joc, només serveix per detectar si l'altre ha desaparegut
+// (WebRTC pot trigar molt a avisar quan un mòbil perd la xarxa).
+function heartbeat() {
+  send({ t: 'ping' });
+  if (state !== 'menu' && performance.now() - lastMsg > 5000) connLost();
+}
+function connLost() {
+  if (state === 'menu' || state === 'lost') return;
+  state = 'lost'; ball = null;
+  cleanup(); vibrate([100, 60, 100]);
+  showMsg('CONNEXIÓ PERDUDA', "S'ha perdut la connexió amb l'altre jugador.", [['MENÚ', toMenu]]);
+}
+
+// Missatges del protocol:
+//  {t:'hello'}               qui s'uneix ja té el canal obert
+//  {t:'start', target}      el creador comença (o reinicia) la partida
+//  {t:'rematch'}             qui s'ha unit demana la revenja
+//  {t:'ball', x, vx, vy}     la pilota entra al teu camp (ja en coordenades del receptor)
+//  {t:'point', a, b}         he perdut el punt; a = marcador de l'emissor, b = del receptor
+//  {t:'ping'}                batec
+function onData(m) {
+  lastMsg = performance.now();
+  switch (m.t) {
+    case 'hello':
+      if (isHost && state !== 'countdown' && state !== 'play') startMatch(true); break;
+    case 'start':
+      target = m.target; startMatch(false); break;
+    case 'rematch':
+      if (isHost) startMatch(true); break;
+    case 'ball':
+      if (state === 'countdown' || state === 'play') {
+        state = 'play';
+        ball = { x: m.x, y: -R, vx: m.vx, vy: m.vy };
+        serveAt = 0;
+      }
+      break;
+    case 'point':
+      my = m.b; opp = m.a; ball = null;
+      beep(880, 0.15);
+      if (my >= target) endGame(true);
+      break;
+  }
+}
+
+// ───────────── LÒGICA DE PARTIDA ─────────────
+function startMatch(asHost) {
+  if (asHost) send({ t: 'start', target });
+  my = opp = 0; ball = null; paddleX = 0.5; nextServeAt = 0;
+  state = 'countdown';
+  countdownEnd = performance.now() + 3000;
+  iServeAfterCountdown = asHost;            // treu qui ha creat la partida
+  showScreen(null);
+}
+function serve() {
+  const a = (Math.random() * 2 - 1) * 0.5;  // ±~30°
+  ball = { x: 0.5, y: H * 0.55, vx: V0 * Math.sin(a), vy: -V0 * Math.cos(a) };
+  serveAt = performance.now() + 700;        // parpelleja una estona abans de sortir
+}
+function lostPoint() {
+  ball = null; opp++;
+  send({ t: 'point', a: my, b: opp });
+  beep(150, 0.3); vibrate(150);
+  if (opp >= target) endGame(false);
+  else nextServeAt = performance.now() + 1000; // qui perd el punt, treu
+}
+function endGame(won) {
+  state = 'over'; ball = null; nextServeAt = 0;
+  showMsg(won ? 'HAS GUANYAT!' : 'HAS PERDUT', `${my} – ${opp}`, [
+    ['TORNAR A JUGAR', () => {
+      if (isHost) startMatch(true);
+      else { send({ t: 'rematch' }); $('msgText').textContent = 'Esperant el rival…'; }
+    }],
+    ['MENÚ', toMenu],
+  ]);
+}
+
+function update(dt, now) {
+  if (state === 'countdown' && now >= countdownEnd) {
+    state = 'play';
+    if (iServeAfterCountdown) serve();
+  }
+  if (state !== 'play') return;
+  if (nextServeAt && now >= nextServeAt) { nextServeAt = 0; serve(); }
+  if (!ball || now < serveAt) return;
+
+  const px = ball.x, py = ball.y;
+  ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+
+  // parets laterals
+  if (ball.x < R)     { ball.x = R;     ball.vx =  Math.abs(ball.vx); beep(440); }
+  if (ball.x > 1 - R) { ball.x = 1 - R; ball.vx = -Math.abs(ball.vx); beep(440); }
+
+  // pala (test continu a la cara superior per no travessar-la a velocitat alta)
+  if (ball.vy > 0 && py + R <= PY && ball.y + R >= PY) {
+    const k = (PY - R - py) / (ball.y - py);
+    const hx = px + (ball.x - px) * k;
+    if (Math.abs(hx - paddleX) <= PW / 2 + R) {
+      const off = Math.max(-1, Math.min(1, (hx - paddleX) / (PW / 2 + R)));
+      const sp = Math.min(VMAX, Math.hypot(ball.vx, ball.vy) * ACC);
+      const a = off * MAX_ANGLE;
+      ball.vx = sp * Math.sin(a); ball.vy = -sp * Math.cos(a);
+      ball.x = Math.max(R, Math.min(1 - R, hx)); ball.y = PY - R;
+      beep(660);
+    }
+  }
+
+  if (ball.y < -R) {
+    // Surt per dalt: UN sol missatge. Mirall: x → 1-x, vx → -vx, vy → -vy (ara baixa cap a l'altre)
+    send({ t: 'ball', x: 1 - ball.x, vx: -ball.vx, vy: -ball.vy });
+    ball = null;
+  } else if (ball.y - R > H) {
+    lostPoint();
+  }
+}
+
+// ───────────── CONTROLS ─────────────
+let view = { s: 1, ox: 0, oy: 0 };
+let dragId = null, dragLastX = 0;
+const clampPaddle = x => Math.max(PW / 2, Math.min(1 - PW / 2, x));
+cv.addEventListener('pointerdown', e => {
+  if (state === 'countdown' || state === 'play') goFullscreen();
+  dragId = e.pointerId; dragLastX = e.clientX;
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerId !== dragId) return;
+  // moviment relatiu: el dit no tapa la pala i es pot arrossegar des de qualsevol punt
+  paddleX = clampPaddle(paddleX + (e.clientX - dragLastX) / view.s);
+  dragLastX = e.clientX;
+});
+const endDrag = e => { if (e.pointerId === dragId) dragId = null; };
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+// Teclat, per provar a l'ordinador
+const keys = {};
+addEventListener('keydown', e => { keys[e.key] = true; });
+addEventListener('keyup',   e => { keys[e.key] = false; });
+
+// ───────────── DIBUIX ─────────────
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = Math.min(innerWidth, innerHeight / H);
+  view = { s, ox: (innerWidth - s) / 2, oy: (innerHeight - H * s) / 2 };
+}
+addEventListener('resize', resize); resize();
+
+function draw(now) {
+  const { s, ox, oy } = view;
+  const X = x => ox + x * s, Y = y => oy + y * s;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  if (state === 'menu') return;
+
+  // fora del camp (letterbox) una mica més fosc
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, ox, innerHeight); ctx.fillRect(X(1), 0, innerWidth - X(1), innerHeight);
+
+  // línies: laterals i xarxa (a dalt)
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, s * 0.006);
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0), Y(H)); ctx.moveTo(X(1), Y(0)); ctx.lineTo(X(1), Y(H)); ctx.stroke();
+  ctx.setLineDash([s * 0.03, s * 0.025]);
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(1), Y(0)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // marcador gran i tènue: rival a dalt, jo a baix
+  ctx.fillStyle = 'rgba(255,255,255,.18)';
+  ctx.font = `bold ${Math.round(s * 0.22)}px ui-monospace, monospace`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(opp, X(0.5), Y(H * 0.22));
+  ctx.fillText(my,  X(0.5), Y(H * 0.62));
+  ctx.font = `${Math.round(s * 0.04)}px ui-monospace, monospace`;
+  ctx.fillText('RIVAL', X(0.5), Y(H * 0.22 + 0.15));
+  ctx.fillText('TU · fins a ' + target, X(0.5), Y(H * 0.62 + 0.15));
+
+  // pala
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(X(paddleX - PW / 2), Y(PY), PW * s, PH * s);
+
+  // pilota
+  if (ball && (now >= serveAt || Math.floor(now / 120) % 2 === 0)) {
+    ctx.fillRect(X(ball.x - R), Y(ball.y - R), 2 * R * s, 2 * R * s); // quadrada, estil clàssic
+  }
+
+  // compte enrere
+  if (state === 'countdown') {
+    const n = Math.ceil((countdownEnd - now) / 1000);
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.round(s * 0.4)}px ui-monospace, monospace`;
+    ctx.fillText(Math.max(1, n), X(0.5), Y(H * 0.42));
+  }
+}
+
+// ───────────── BUCLE ─────────────
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  const kdir = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  if (kdir) paddleX = clampPaddle(paddleX + kdir * 1.4 * dt);
+  update(dt, now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ───────────── BOTONS ─────────────
+$('btnCreate').onclick = () => { goFullscreen(); createGame(); };
+$('btnJoin').onclick = () => { showScreen('join'); $('joinStatus').textContent = ''; $('joinCode').focus(); };
+$('btnJoinGo').onclick = () => { goFullscreen(); joinGame(); };
+$('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoinGo').click(); });
+$('btnHostCancel').onclick = toMenu;
+$('btnJoinCancel').onclick = toMenu;
+
+// Enllaç del QR: ?c=CODI → anar directe a unir-se
+const qc = new URLSearchParams(location.search).get('c');
+if (qc) {
+  history.replaceState(null, '', location.pathname);
+  showScreen('join'); $('joinCode').value = qc.toUpperCase().slice(0, 4);
+  $('joinStatus').textContent = 'Toca CONNECTAR per entrar a la partida.';
+}
+</script>
+</body>
+</html>
